@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#0a0e1a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>Resistor Reader</title>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        dark: { 900: '#0a0e1a', 800: '#111827', 700: '#1a2234', 600: '#243049', 500: '#374151' }
+                    },
+                    fontFamily: {
+                        sans: ['Space Grotesk', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace']
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+        body { background: linear-gradient(180deg, #0a0e1a 0%, #111827 100%); min-height: 100vh; overscroll-behavior: none; }
+        .glass-card { background: linear-gradient(135deg, rgba(30, 41, 59, 0.8) 0%, rgba(15, 23, 42, 0.9) 100%); backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.08); }
+        .resistor-body { background: linear-gradient(180deg, #d4a574 0%, #c4956a 30%, #b08050 70%, #a07040 100%); border-radius: 9999px; box-shadow: inset 0 -8px 16px rgba(0,0,0,0.3), inset 0 4px 8px rgba(255,255,255,0.2), 0 8px 32px rgba(0,0,0,0.4); }
+        .resistor-wire { background: linear-gradient(90deg, #666 0%, #888 50%, #666 100%); height: 4px; }
+        .band { border-radius: 2px; box-shadow: inset 0 0 4px rgba(0,0,0,0.4); }
+        .color-btn { transition: all 0.2s ease; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+        .color-btn:active { transform: scale(0.95); }
+        .color-btn.selected { box-shadow: 0 0 0 3px #3b82f6, 0 4px 16px rgba(59, 130, 246, 0.4); transform: scale(1.1); }
+        .zoom-slider { -webkit-appearance: none; appearance: none; background: rgba(255,255,255,0.2); border-radius: 999px; height: 8px; }
+        .zoom-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; background: #3b82f6; border-radius: 50%; cursor: pointer; box-shadow: 0 2px 8px rgba(59, 130, 246, 0.5); }
+        .mode-card { transition: all 0.3s ease; }
+        .mode-card:active { transform: scale(0.98); }
+        .pulse-ring { animation: pulse-ring 2s infinite; }
+        @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(6, 182, 212, 0.6); } 70% { box-shadow: 0 0 0 15px rgba(6, 182, 212, 0); } 100% { box-shadow: 0 0 0 0 rgba(6, 182, 212, 0); } }
+        .fade-in { animation: fadeIn 0.3s ease; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .nav-item.active { color: #3b82f6; }
+        .number-input { background: transparent; font-family: 'JetBrains Mono', monospace; font-size: 3rem; font-weight: 600; text-align: center; color: white; width: 100%; outline: none; border: none; }
+        .number-input::placeholder { color: rgba(255,255,255,0.3); }
+        .viewfinder { position: relative; border: 2px solid rgba(6, 182, 212, 0.5); border-radius: 12px; }
+        .corner { position: absolute; width: 24px; height: 24px; border: 3px solid #06b6d4; }
+        .corner-tl { top: -3px; left: -3px; border-right: none; border-bottom: none; border-radius: 8px 0 0 0; }
+        .corner-tr { top: -3px; right: -3px; border-left: none; border-bottom: none; border-radius: 0 8px 0 0; }
+        .corner-bl { bottom: -3px; left: -3px; border-right: none; border-top: none; border-radius: 0 0 0 8px; }
+        .corner-br { bottom: -3px; right: -3px; border-left: none; border-top: none; border-radius: 0 0 8px 0; }
+        .scan-line { position: absolute; left: 10%; right: 10%; height: 2px; background: linear-gradient(90deg, transparent, #06b6d4, transparent); animation: scan 2s ease-in-out infinite; }
+        @keyframes scan { 0%, 100% { top: 20%; opacity: 0.3; } 50% { top: 80%; opacity: 1; } }
+        video { object-fit: cover; }
+    </style>
+</head>
+<body class="font-sans text-white">
+    <div id="app"></div>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+        
+        const COLORS = {
+            negro:    { value: 0, multiplier: 1,         tolerance: null,  hex: '#1a1a1a', textColor: 'white' },
+            marrón:   { value: 1, multiplier: 10,        tolerance: 1,     hex: '#8B4513', textColor: 'white' },
+            rojo:     { value: 2, multiplier: 100,       tolerance: 2,     hex: '#dc2626', textColor: 'white' },
+            naranja:  { value: 3, multiplier: 1000,      tolerance: null,  hex: '#f97316', textColor: 'white' },
+            amarillo: { value: 4, multiplier: 10000,     tolerance: null,  hex: '#eab308', textColor: 'black' },
+            verde:    { value: 5, multiplier: 100000,    tolerance: 0.5,   hex: '#22c55e', textColor: 'white' },
+            azul:     { value: 6, multiplier: 1000000,   tolerance: 0.25,  hex: '#3b82f6', textColor: 'white' },
+            violeta:  { value: 7, multiplier: 10000000,  tolerance: 0.1,   hex: '#a855f7', textColor: 'white' },
+            gris:     { value: 8, multiplier: 100000000, tolerance: 0.05,  hex: '#6b7280', textColor: 'white' },
+            blanco:   { value: 9, multiplier: 1000000000,tolerance: null,  hex: '#f5f5f5', textColor: 'black' },
+            dorado:   { value: null, multiplier: 0.1,    tolerance: 5,     hex: '#d4af37', textColor: 'black' },
+            plateado: { value: null, multiplier: 0.01,   tolerance: 10,    hex: '#c0c0c0', textColor: 'black' },
+        };
+        
+        const DIGIT_COLORS = ['negro', 'marrón', 'rojo', 'naranja', 'amarillo', 'verde', 'azul', 'violeta', 'gris', 'blanco'];
+        const MULTIPLIER_COLORS = ['negro', 'marrón', 'rojo', 'naranja', 'amarillo', 'verde', 'azul', 'violeta', 'gris', 'blanco', 'dorado', 'plateado'];
+        const TOLERANCE_COLORS = ['marrón', 'rojo', 'verde', 'azul', 'violeta', 'gris', 'dorado', 'plateado'];
+        
+        const formatResistance = (ohms) => {
+            if (ohms >= 1000000) return `${(ohms / 1000000).toFixed(ohms % 1000000 === 0 ? 0 : 1)} MΩ`;
+            if (ohms >= 1000) return `${(ohms / 1000).toFixed(ohms % 1000 === 0 ? 0 : 1)} kΩ`;
+            return `${ohms} Ω`;
+        };
+        
+        const calculateFromColors = (bands) => {
+            if (bands.length < 3) return null;
+            const d1 = COLORS[bands[0]]?.value;
+            const d2 = COLORS[bands[1]]?.value;
+            const mult = COLORS[bands[2]]?.multiplier;
+            if (d1 === null || d2 === null || mult === undefined) return null;
+            const value = (d1 * 10 + d2) * mult;
+            const tolerance = bands[3] ? COLORS[bands[3]]?.tolerance : 20;
+            return { value, tolerance: tolerance || 20 };
+        };
+        
+        const calculateColorsFromValue = (ohms, tolerance = 5) => {
+            if (ohms <= 0) return null;
+            let significand = ohms;
+            let exponent = 0;
+            while (significand >= 100) { significand /= 10; exponent++; }
+            while (significand < 10 && exponent > -2) { significand *= 10; exponent--; }
+            significand = Math.round(significand);
+            if (significand >= 100) { significand /= 10; exponent++; }
+            const d1 = Math.floor(significand / 10);
+            const d2 = Math.round(significand % 10);
+            let multColor = 'negro';
+            const targetMult = Math.pow(10, exponent);
+            for (const [name, data] of Object.entries(COLORS)) {
+                if (Math.abs(data.multiplier - targetMult) < 0.001) { multColor = name; break; }
+            }
+            let tolColor = 'dorado';
+            for (const [name, data] of Object.entries(COLORS)) {
+                if (data.tolerance === tolerance) { tolColor = name; break; }
+            }
+            return [DIGIT_COLORS[d1] || 'negro', DIGIT_COLORS[d2] || 'negro', multColor, tolColor];
+        };
+        
+        const ResistorVisual = ({ bands, size = 'normal' }) => {
+            const height = size === 'large' ? 'h-20' : 'h-14';
+            const bandWidth = size === 'large' ? 'w-4' : 'w-3';
+            return (
+                <div className="flex items-center justify-center">
+                    <div className="resistor-wire w-12"></div>
+                    <div className={`resistor-body ${height} ${size === 'large' ? 'w-48' : 'w-36'} relative flex items-center justify-center gap-2 px-4`}>
+                        {bands.map((color, i) => (
+                            <div key={i} className={`band ${bandWidth} ${height} flex-shrink-0`} style={{ backgroundColor: COLORS[color]?.hex || '#888' }} />
+                        ))}
+                    </div>
+                    <div className="resistor-wire w-12"></div>
+                </div>
+            );
+        };
+        
+        const ColorButton = ({ color, selected, onClick }) => (
+            <button onClick={() => onClick(color)} className={`color-btn w-11 h-11 rounded-full ${selected ? 'selected' : ''}`} style={{ backgroundColor: COLORS[color]?.hex }}>
+                {selected && <svg className="w-5 h-5 mx-auto" fill={COLORS[color]?.textColor} viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>}
+            </button>
+        );
+        
+        const HomeScreen = ({ onNavigate, history }) => (
+            <div className="min-h-screen p-4 pb-6 fade-in">
+                <div className="flex items-center justify-between mb-6">
+                    <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-blue-500 flex items-center justify-center">
+                            <svg className="w-6 h-6" fill="white" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                        </div>
+                        <span className="text-xl font-semibold">Resistor Reader</span>
+                    </div>
+                </div>
+                <div className="mb-8">
+                    <h1 className="text-3xl font-bold">Hola, <span className="text-blue-400">Ingeniero</span></h1>
+                    <p className="text-gray-400 mt-1">Selecciona un método para leer tu resistencia</p>
+                </div>
+                <div className="space-y-4">
+                    <button onClick={() => onNavigate('camera')} className="mode-card glass-card w-full p-4 rounded-2xl flex items-center gap-4 text-left">
+                        <div className="flex-1">
+                            <div className="w-10 h-10 rounded-xl bg-blue-500 flex items-center justify-center mb-3">
+                                <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="white"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+                            </div>
+                            <h3 className="font-semibold text-lg">Leer con Cámara</h3>
+                            <p className="text-gray-400 text-sm">Apuntar a la resistencia con zoom y flash</p>
+                        </div>
+                        <div className="w-20 h-20 rounded-xl bg-dark-600 flex items-center justify-center pulse-ring">
+                            <div className="w-12 h-12 rounded-full border-4 border-cyan-400 flex items-center justify-center">
+                                <div className="w-6 h-6 rounded-full bg-gradient-to-br from-amber-600 to-amber-900"></div>
+                            </div>
+                        </div>
+                    </button>
+                    <button onClick={() => onNavigate('value')} className="mode-card glass-card w-full p-4 rounded-2xl flex items-center gap-4 text-left">
+                        <div className="flex-1">
+                            <div className="w-10 h-10 rounded-xl bg-gray-600 flex items-center justify-center mb-3">
+                                <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="white"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
+                            </div>
+                            <h3 className="font-semibold text-lg">Ingresar Valor</h3>
+                            <p className="text-gray-400 text-sm">Calcular bandas ingresando Ohmios</p>
+                        </div>
+                        <div className="w-20 h-20 rounded-xl bg-dark-600 flex items-center justify-center font-mono text-2xl text-emerald-400"><span>47kΩ</span></div>
+                    </button>
+                    <button onClick={() => onNavigate('colors')} className="mode-card glass-card w-full p-4 rounded-2xl flex items-center gap-4 text-left">
+                        <div className="flex-1">
+                            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-green-400 to-purple-500 flex items-center justify-center mb-3">
+                                <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="white"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01" /></svg>
+                            </div>
+                            <h3 className="font-semibold text-lg">Seleccionar Colores</h3>
+                            <p className="text-gray-400 text-sm">Selección manual banda por banda</p>
+                        </div>
+                        <div className="w-20 h-20 rounded-xl overflow-hidden"><div className="w-full h-full bg-gradient-to-br from-yellow-400 via-red-500 to-purple-600 opacity-80"></div></div>
+                    </button>
+                </div>
+                {history.length > 0 && (
+                    <div className="mt-8">
+                        <h2 className="font-semibold text-gray-400 uppercase text-sm tracking-wider mb-4">Recientes</h2>
+                        <div className="flex gap-3 overflow-x-auto pb-2">
+                            {history.slice(0, 3).map((item, i) => (
+                                <div key={i} className="glass-card rounded-xl p-3 min-w-[120px]">
+                                    <div className="flex gap-1 mb-2">{item.bands.map((color, j) => (<div key={j} className="w-4 h-5 rounded-sm" style={{ backgroundColor: COLORS[color]?.hex }} />))}</div>
+                                    <div className="font-mono font-semibold">{formatResistance(item.value)}</div>
+                                    <div className="text-gray-500 text-xs">±{item.tolerance}%</div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+            </div>
+        );
+        
+        // ==================== CÁMARA MEJORADA ====================
+        const CameraScreen = ({ onBack, onSave }) => {
+            const videoRef = useRef(null);
+            const streamRef = useRef(null);
+            const [cameraState, setCameraState] = useState('loading'); // loading, active, error, denied
+            const [errorMsg, setErrorMsg] = useState('');
+            const [flashOn, setFlashOn] = useState(false);
+            const [zoom, setZoom] = useState(1);
+            const [hasFlash, setHasFlash] = useState(false);
+            const [maxZoom, setMaxZoom] = useState(5);
+            const [detected, setDetected] = useState(null);
+            
+            const startCamera = async () => {
+                setCameraState('loading');
+                setErrorMsg('');
+                
+                // Verificar si el navegador soporta getUserMedia
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    setCameraState('error');
+                    setErrorMsg('Tu navegador no soporta acceso a la cámara. Probá con Chrome o Firefox.');
+                    return;
+                }
+                
+                // Verificar HTTPS
+                if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+                    setCameraState('error');
+                    setErrorMsg('La cámara requiere HTTPS. Subí la app a un servidor seguro o usá localhost.');
+                    return;
+                }
+                
+                try {
+                    // Primero intentar con cámara trasera
+                    const constraints = {
+                        video: {
+                            facingMode: { ideal: 'environment' },
+                            width: { ideal: 1920 },
+                            height: { ideal: 1080 }
+                        },
+                        audio: false
+                    };
+                    
+                    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                    streamRef.current = stream;
+                    
+                    if (videoRef.current) {
+                        videoRef.current.srcObject = stream;
+                        await videoRef.current.play();
+                    }
+                    
+                    // Verificar capacidades
+                    const track = stream.getVideoTracks()[0];
+                    if (track) {
+                        const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+                        
+                        // Flash/Torch
+                        if (capabilities.torch) {
+                            setHasFlash(true);
+                        }
+                        
+                        // Zoom
+                        if (capabilities.zoom) {
+                            setMaxZoom(capabilities.zoom.max || 5);
+                        }
+                    }
+                    
+                    setCameraState('active');
+                    
+                } catch (err) {
+                    console.error('Error de cámara:', err);
+                    
+                    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+                        setCameraState('denied');
+                        setErrorMsg('Permiso de cámara denegado. Habilitalo en la configuración del navegador.');
+                    } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+                        setCameraState('error');
+                        setErrorMsg('No se encontró ninguna cámara en este dispositivo.');
+                    } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+                        setCameraState('error');
+                        setErrorMsg('La cámara está siendo usada por otra aplicación.');
+                    } else if (err.name === 'OverconstrainedError') {
+                        // Intentar sin restricciones
+                        try {
+                            const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                            streamRef.current = stream;
+                            if (videoRef.current) {
+                                videoRef.current.srcObject = stream;
+                                await videoRef.current.play();
+                            }
+                            setCameraState('active');
+                        } catch (e) {
+                            setCameraState('error');
+                            setErrorMsg('No se pudo acceder a la cámara.');
+                        }
+                    } else {
+                        setCameraState('error');
+                        setErrorMsg(`Error: ${err.message || err.name}`);
+                    }
+                }
+            };
+            
+            const stopCamera = () => {
+                if (streamRef.current) {
+                    streamRef.current.getTracks().forEach(track => track.stop());
+                    streamRef.current = null;
+                }
+            };
+            
+            useEffect(() => {
+                startCamera();
+                return () => stopCamera();
+            }, []);
+            
+            const toggleFlash = async () => {
+                if (!streamRef.current || !hasFlash) return;
+                
+                try {
+                    const track = streamRef.current.getVideoTracks()[0];
+                    await track.applyConstraints({
+                        advanced: [{ torch: !flashOn }]
+                    });
+                    setFlashOn(!flashOn);
+                } catch (err) {
+                    console.error('Error al cambiar flash:', err);
+                }
+            };
+            
+            const handleZoom = async (newZoom) => {
+                setZoom(newZoom);
+                
+                if (!streamRef.current) return;
+                
+                try {
+                    const track = streamRef.current.getVideoTracks()[0];
+                    const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+                    
+                    if (capabilities.zoom) {
+                        await track.applyConstraints({
+                            advanced: [{ zoom: newZoom }]
+                        });
+                    }
+                } catch (err) {
+                    console.error('Error al cambiar zoom:', err);
+                }
+            };
+            
+            const captureAndAnalyze = () => {
+                // Simular detección (en producción usarías TensorFlow.js)
+                const randomBands = [
+                    DIGIT_COLORS[Math.floor(Math.random() * 10)],
+                    DIGIT_COLORS[Math.floor(Math.random() * 10)],
+                    MULTIPLIER_COLORS[Math.floor(Math.random() * 6)],
+                    TOLERANCE_COLORS[Math.floor(Math.random() * TOLERANCE_COLORS.length)]
+                ];
+                const result = calculateFromColors(randomBands);
+                if (result) {
+                    setDetected({ bands: randomBands, ...result });
+                }
+            };
+            
+            return (
+                <div className="fixed inset-0 bg-black flex flex-col fade-in">
+                    {/* Header */}
+                    <div className="absolute top-0 left-0 right-0 z-20 flex items-center justify-between p-4 bg-gradient-to-b from-black/70 to-transparent">
+                        <button onClick={() => { stopCamera(); onBack(); }} className="w-11 h-11 rounded-full bg-black/50 backdrop-blur flex items-center justify-center">
+                            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                        </button>
+                        <div className="px-4 py-2 rounded-full bg-black/50 backdrop-blur flex items-center gap-2">
+                            <span className={`w-2 h-2 rounded-full ${cameraState === 'active' ? 'bg-green-500' : 'bg-red-500'} animate-pulse`}></span>
+                            <span className="text-sm font-medium">{cameraState === 'active' ? 'CÁMARA ACTIVA' : 'CÁMARA'}</span>
+                        </div>
+                        <button 
+                            onClick={toggleFlash}
+                            disabled={!hasFlash}
+                            className={`w-11 h-11 rounded-full flex items-center justify-center ${flashOn ? 'bg-yellow-500 text-black' : 'bg-black/50 backdrop-blur'} ${!hasFlash ? 'opacity-50' : ''}`}
+                        >
+                            <svg className="w-6 h-6" fill={flashOn ? "currentColor" : "none"} viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+                        </button>
+                    </div>
+                    
+                    {/* Camera View */}
+                    <div className="flex-1 relative overflow-hidden bg-dark-900">
+                        {cameraState === 'active' && (
+                            <>
+                                <video 
+                                    ref={videoRef}
+                                    autoPlay 
+                                    playsInline 
+                                    muted
+                                    className="absolute inset-0 w-full h-full object-cover"
+                                />
+                                {/* Viewfinder */}
+                                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                                    <div className="viewfinder w-72 h-36">
+                                        <div className="corner corner-tl"></div>
+                                        <div className="corner corner-tr"></div>
+                                        <div className="corner corner-bl"></div>
+                                        <div className="corner corner-br"></div>
+                                        <div className="scan-line"></div>
+                                    </div>
+                                </div>
+                            </>
+                        )}
+                        
+                        {cameraState === 'loading' && (
+                            <div className="absolute inset-0 flex items-center justify-center">
+                                <div className="text-center">
+                                    <div className="w-16 h-16 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+                                    <p className="text-gray-400">Iniciando cámara...</p>
+                                </div>
+                            </div>
+                        )}
+                        
+                        {(cameraState === 'error' || cameraState === 'denied') && (
+                            <div className="absolute inset-0 flex items-center justify-center p-6">
+                                <div className="text-center max-w-sm">
+                                    <div className="w-20 h-20 rounded-full bg-red-500/20 mx-auto mb-4 flex items-center justify-center">
+                                        <svg className="w-10 h-10 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                        </svg>
+                                    </div>
+                                    <h3 className="text-xl font-semibold mb-2">
+                                        {cameraState === 'denied' ? 'Permiso Denegado' : 'Error de Cámara'}
+                                    </h3>
+                                    <p className="text-gray-400 mb-6">{errorMsg}</p>
+                                    <button 
+                                        onClick={startCamera}
+                                        className="px-6 py-3 bg-blue-500 rounded-xl font-medium"
+                                    >
+                                        Reintentar
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                    
+                    {/* Zoom Control */}
+                    {cameraState === 'active' && (
+                        <div className="absolute left-4 right-4 bottom-48 z-10">
+                            <div className="glass-card rounded-full p-3 flex items-center gap-3">
+                                <span className="text-sm font-mono w-8">1x</span>
+                                <input 
+                                    type="range"
+                                    min="1"
+                                    max={maxZoom}
+                                    step="0.1"
+                                    value={zoom}
+                                    onChange={(e) => handleZoom(parseFloat(e.target.value))}
+                                    className="zoom-slider flex-1"
+                                />
+                                <span className="text-sm font-mono w-8">{maxZoom}x</span>
+                            </div>
+                        </div>
+                    )}
+                    
+                    {/* Result Panel */}
+                    <div className="glass-card rounded-t-3xl p-6 pb-8">
+                        {detected ? (
+                            <>
+                                <div className="flex items-center gap-2 mb-2">
+                                    <svg className="w-5 h-5 text-green-400" fill="currentColor" viewBox="0 0 20 20">
+                                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                                    </svg>
+                                    <span className="text-sm text-green-400 font-medium">DETECTADO</span>
+                                </div>
+                                <div className="flex items-center justify-between mb-4">
+                                    <div>
+                                        <div className="text-4xl font-bold font-mono">{formatResistance(detected.value)}</div>
+                                        <div className="text-gray-400">Tolerancia: ±{detected.tolerance}%</div>
+                                    </div>
+                                    <div className="flex gap-1">
+                                        {detected.bands.map((color, i) => (
+                                            <div key={i} className="w-5 h-14 rounded" style={{ backgroundColor: COLORS[color]?.hex }} />
+                                        ))}
+                                    </div>
+                                </div>
+                                <div className="flex gap-3">
+                                    <button onClick={() => setDetected(null)} className="flex-1 py-3 rounded-xl bg-dark-600 font-medium">
+                                        Nueva Lectura
+                                    </button>
+                                    <button onClick={() => { onSave(detected); stopCamera(); onBack(); }} className="flex-1 py-3 rounded-xl bg-blue-500 font-medium">
+                                        Guardar
+                                    </button>
+                                </div>
+                            </>
+                        ) : (
+                            <div className="text-center">
+                                {cameraState === 'active' ? (
+                                    <>
+                                        <p className="text-gray-400 mb-4">Apuntá a la resistencia y tocá para analizar</p>
+                                        <button 
+                                            onClick={captureAndAnalyze}
+                                            className="w-full py-4 rounded-xl bg-blue-500 font-semibold flex items-center justify-center gap-2"
+                                        >
+                                            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                                            </svg>
+                                            Capturar y Analizar
+                                        </button>
+                                    </>
+                                ) : (
+                                    <p className="text-gray-500">Esperando cámara...</p>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+        
+        const ValueInputScreen = ({ onBack, onSave }) => {
+            const [value, setValue] = useState('220');
+            const [unit, setUnit] = useState('Ω');
+            const [tolerance, setTolerance] = useState(5);
+            const multipliers = { 'Ω': 1, 'kΩ': 1000, 'MΩ': 1000000 };
+            const ohms = parseFloat(value) * multipliers[unit];
+            const result = value ? calculateColorsFromValue(ohms, tolerance) : null;
+            
+            return (
+                <div className="min-h-screen bg-dark-900 fade-in">
+                    <div className="flex items-center gap-4 p-4">
+                        <button onClick={onBack} className="w-10 h-10 rounded-full bg-dark-700 flex items-center justify-center">
+                            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
+                        </button>
+                        <h1 className="text-xl font-semibold">Ingresar Valor</h1>
+                    </div>
+                    <div className="p-4 space-y-6">
+                        <div>
+                            <label className="text-sm text-gray-400 uppercase tracking-wider mb-2 block">Resistencia</label>
+                            <div className="glass-card rounded-2xl p-4">
+                                <input type="number" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder="220" className="number-input" />
+                            </div>
+                        </div>
+                        <div className="flex gap-2">
+                            {['Ω', 'kΩ', 'MΩ'].map(u => (
+                                <button key={u} onClick={() => setUnit(u)} className={`flex-1 py-3 rounded-xl font-medium transition-all ${unit === u ? 'bg-blue-500' : 'bg-dark-700'}`}>{u}</button>
+                            ))}
+                        </div>
+                        <div>
+                            <label className="text-sm text-gray-400 uppercase tracking-wider mb-2 block">Tolerancia</label>
+                            <div className="flex gap-2">
+                                {[1, 5, 10].map(t => (
+                                    <button key={t} onClick={() => setTolerance(t)} className={`flex-1 py-3 rounded-xl font-medium transition-all ${tolerance === t ? 'bg-blue-500' : 'bg-dark-700'}`}>±{t}%</button>
+                                ))}
+                            </div>
+                        </div>
+                        {result && (
+                            <div className="space-y-4 fade-in">
+                                <h2 className="font-semibold text-lg">Resultado Visual</h2>
+                                <div className="glass-card rounded-2xl p-6">
+                                    <ResistorVisual bands={result} size="large" />
+                                    <p className="text-center text-gray-400 mt-4 text-sm">4-BANDA EIA</p>
+                                </div>
+                                <div className="grid grid-cols-2 gap-3">
+                                    {result.map((color, i) => {
+                                        const labels = ['BANDA 1', 'BANDA 2', 'MULTIP.', 'TOL.'];
+                                        return (
+                                            <div key={i} className="glass-card rounded-xl p-3 flex items-center gap-3">
+                                                <div className="w-10 h-10 rounded-lg" style={{ backgroundColor: COLORS[color]?.hex }} />
+                                                <div>
+                                                    <div className="text-xs text-gray-500">{labels[i]}</div>
+                                                    <div className="font-medium capitalize">{color}</div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                <button 
+                                    onClick={() => onSave({ bands: result, value: ohms, tolerance })}
+                                    className="w-full py-4 rounded-xl bg-green-500 font-semibold"
+                                >
+                                    Guardar en Historial
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+        
+        const ColorSelectorScreen = ({ onBack, onSave }) => {
+            const [bands, setBands] = useState(['amarillo', 'violeta', 'rojo', 'dorado']);
+            const [selectedBand, setSelectedBand] = useState(0);
+            const bandLabels = ['BANDA 1', 'BANDA 2', 'MULTI.', 'TOL.'];
+            const getAvailableColors = (index) => {
+                if (index < 2) return DIGIT_COLORS;
+                if (index === 2) return MULTIPLIER_COLORS;
+                return TOLERANCE_COLORS;
+            };
+            const handleColorSelect = (color) => {
+                const newBands = [...bands];
+                newBands[selectedBand] = color;
+                setBands(newBands);
+            };
+            const result = calculateFromColors(bands);
+            
+            return (
+                <div className="min-h-screen bg-dark-900 pb-6 fade-in">
+                    <div className="flex items-center justify-between p-4">
+                        <button onClick={onBack} className="w-10 h-10 rounded-full bg-dark-700 flex items-center justify-center">
+                            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
+                        </button>
+                        <h1 className="text-xl font-semibold">Calculadora</h1>
+                        <button onClick={() => setBands(['amarillo', 'violeta', 'rojo', 'dorado'])} className="text-blue-400 font-medium text-sm">RESET</button>
+                    </div>
+                    <div className="px-4 mb-4"><ResistorVisual bands={bands} size="large" /></div>
+                    <div className="text-center mb-6">
+                        <div className="text-5xl font-bold font-mono">{result ? formatResistance(result.value) : '---'}</div>
+                        <div className="inline-block mt-2 px-4 py-1 rounded-full bg-dark-700 text-gray-400">± {result?.tolerance || 0}%</div>
+                    </div>
+                    <div className="px-4 mb-4">
+                        <div className="flex justify-around text-xs text-gray-500">
+                            {bandLabels.map((label, i) => (
+                                <button key={i} onClick={() => setSelectedBand(i)} className={`px-3 py-2 rounded-lg ${selectedBand === i ? 'text-blue-400 bg-blue-500/20' : ''}`}>{label}</button>
+                            ))}
+                        </div>
+                    </div>
+                    <div className="px-4 mb-6">
+                        <div className="grid grid-cols-4 gap-3 justify-items-center">
+                            {getAvailableColors(selectedBand).map(color => (
+                                <ColorButton key={color} color={color} selected={bands[selectedBand] === color} onClick={handleColorSelect} />
+                            ))}
+                        </div>
+                    </div>
+                    <div className="px-4 space-y-4">
+                        <div className="glass-card rounded-xl p-4">
+                            <div className="text-xs text-gray-500 mb-1">Banda Seleccionada</div>
+                            <div className="flex items-center gap-2">
+                                <div className="w-5 h-5 rounded-full" style={{ backgroundColor: COLORS[bands[selectedBand]]?.hex }} />
+                                <span className="font-medium capitalize">{bands[selectedBand]}</span>
+                            </div>
+                        </div>
+                        {result && (
+                            <button 
+                                onClick={() => onSave({ bands, value: result.value, tolerance: result.tolerance })}
+                                className="w-full py-4 rounded-xl bg-blue-500 font-semibold"
+                            >
+                                Guardar Lectura
+                            </button>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+        
+        const App = () => {
+            const [screen, setScreen] = useState('home');
+            const [history, setHistory] = useState([
+                { bands: ['rojo', 'violeta', 'naranja', 'dorado'], value: 27000, tolerance: 5 },
+                { bands: ['amarillo', 'negro', 'rojo', 'dorado'], value: 4000, tolerance: 5 },
+            ]);
+            
+            const handleSave = (item) => {
+                setHistory(prev => [item, ...prev.slice(0, 9)]);
+                setScreen('home');
+            };
+            
+            return (
+                <div className="max-w-md mx-auto">
+                    {screen === 'home' && <HomeScreen onNavigate={setScreen} history={history} />}
+                    {screen === 'camera' && <CameraScreen onBack={() => setScreen('home')} onSave={handleSave} />}
+                    {screen === 'value' && <ValueInputScreen onBack={() => setScreen('home')} onSave={handleSave} />}
+                    {screen === 'colors' && <ColorSelectorScreen onBack={() => setScreen('home')} onSave={handleSave} />}
+                </div>
+            );
+        };
+        
+        ReactDOM.createRoot(document.getElementById('app')).render(<App />);
+    </script>
+</body>
+</html>
